@@ -257,11 +257,21 @@ export async function runCommand(
 
     case "/sources": {
       const srcs = await d.db.select().from(driveSources).orderBy(asc(driveSources.id));
+      const cnt = sql<number>`count(*)::int`;
+      const counts = new Map(
+        (
+          await d.db
+            .select({ id: driveFiles.driveSourceId, n: cnt })
+            .from(driveFiles)
+            .where(eq(driveFiles.syncStatus, "active"))
+            .groupBy(driveFiles.driveSourceId)
+        ).map((r) => [r.id, Number(r.n)]),
+      );
       return srcs.length
         ? srcs
             .map(
               (s) =>
-                `${s.id}. ${s.enabled ? "🟢" : "⚪"} ${s.label} (${s.recursiveScan ? "recursive" : "top level"}, ${s.credentialRef})`,
+                `${s.id}. ${s.enabled ? (s.syncStatus === "error" ? "🔴" : s.lastError ? "🟡" : "🟢") : "⚪"} ${s.label} (${s.recursiveScan ? "recursive" : "top level"}, ${s.credentialRef}) — ${counts.get(s.id) ?? 0} files, synced ${ago(s.lastSyncAt)}${s.lastError ? `\n   ❗ ${clip(s.lastError, 160)}` : ""}`,
             )
             .join("\n")
         : "No Drive sources. Add: /source add <label> <folder-url>";

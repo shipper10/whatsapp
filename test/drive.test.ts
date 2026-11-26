@@ -192,3 +192,37 @@ describe("Drive shortcuts", () => {
     expect(files.find((f) => f.driveFileId === "real-file")?.webViewLink).toContain("real-file");
   });
 });
+
+describe("an unreadable sub-folder", () => {
+  it("is skipped and reported, and the rest of the source is still synced", async () => {
+    const drive = new FakeDrive({
+      root: [
+        { id: "ok", name: "Shared", mimeType: F },
+        { id: "locked", name: "Private", mimeType: F },
+        { id: "a", name: "a.pdf", mimeType: "application/pdf" },
+      ],
+      ok: [{ id: "b", name: "b.pdf", mimeType: "application/pdf" }],
+      locked: "denied",
+    });
+    const store = new MemStore([src(1, "root")]);
+    store.files.set("1:old", {
+      ...({ driveFileId: "old", name: "old.pdf" } as DriveFileMeta),
+      status: "active",
+      seen: new Date(0),
+    });
+    const [r] = await syncDrive(store, () => drive, noSleep);
+    expect(r?.ok).toBe(true);
+    expect(r?.scanned).toBe(2);
+    expect(r?.skipped).toEqual(["Private"]);
+    expect(store.files.get("1:old")?.status).toBe("active"); // an incomplete scan never marks missing
+  });
+
+  it("still fails when the root itself cannot be read", async () => {
+    const [r] = await syncDrive(
+      new MemStore([src(1, "root")]),
+      () => new FakeDrive({ root: "denied" }),
+      noSleep,
+    );
+    expect(r?.ok).toBe(false);
+  });
+});
