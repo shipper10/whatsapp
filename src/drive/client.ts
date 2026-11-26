@@ -22,7 +22,8 @@ export function resolveCredentialPath(ref: string, env: NodeJS.ProcessEnv = proc
   return path;
 }
 
-const FIELDS = "nextPageToken, files(id, name, mimeType, size, modifiedTime, webViewLink)";
+const FIELDS =
+  "nextPageToken, files(id, name, mimeType, size, modifiedTime, webViewLink, shortcutDetails(targetId, targetMimeType))";
 
 export class GoogleDriveClient implements DriveClient {
   readonly identity: string;
@@ -61,6 +62,12 @@ export class GoogleDriveClient implements DriveClient {
               size: f.size,
               modifiedTime: f.modifiedTime,
               webViewLink: f.webViewLink,
+              shortcutTo: f.shortcutDetails?.targetId
+                ? {
+                    id: f.shortcutDetails.targetId,
+                    mimeType: f.shortcutDetails.targetMimeType ?? "",
+                  }
+                : null,
             });
           }
         }

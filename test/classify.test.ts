@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { mergeAlbums } from "../src/library/albums.js";
 import { type DriveRow, planLibrary, type TgRow } from "../src/library/classify.js";
 import { fromExport } from "../src/telegram/exportAdapter.js";
 import { parseMessage } from "../src/telegram/parse.js";
@@ -104,12 +105,10 @@ describe("Drive matching", () => {
     expect(plan.resources.some((x) => x.key.startsWith("drive:"))).toBe(false);
   });
 
-  it("does not merge when sizes differ; standalone resource goes to review via folder name", () => {
+  it("merges on the same name even when the size differs (a re-saved copy)", () => {
     const plan = planLibrary({ username: "BahriMed", telegram: tg, drive: [d({ sizeBytes: 1 })] });
-    const standalone = plan.resources.find((x) => x.key.startsWith("drive:"));
-    expect(standalone?.sources).toHaveLength(1);
-    expect(standalone?.status).toBe("needs_review");
-    expect(standalone?.tags).not.toContain("possible-duplicate");
+    const r = plan.resources.find((x) => x.key === `tg:3448452098:${sheet.messageId}`);
+    expect(r?.sources.map((s) => s.type)).toEqual(["telegram", "google_drive"]);
   });
 
   it("keeps same-named Drive files in different folders as separate resources", () => {
@@ -128,5 +127,96 @@ describe("Drive matching", () => {
       drive: [d({ name: "zzz.pdf", folderPath: "Unknown" })],
     });
     expect(plan.resources[0]).toMatchObject({ status: "uncategorized", nodeKey: null });
+  });
+});
+
+describe("Drive matching: looser evidence", () => {
+  const row = (id: number, o: Partial<TgRow> = {}): TgRow => ({
+    dbId: id,
+    chatId: 1n,
+    messageId: id,
+    messageDate: new Date(2026, 0, id),
+    text: "",
+    entities: [],
+    hashtags: [],
+    mediaType: "document",
+    fileName: null,
+    fileSizeBytes: null,
+    permalink: null,
+    isIndex: false,
+    returnIndexId: null,
+    ...o,
+  });
+  const dr = (id: number, name: string, size: number | null = null): DriveRow => ({
+    dbId: id,
+    sourceId: 1,
+    driveFileId: `d${id}`,
+    name,
+    sizeBytes: size,
+    modifiedTime: null,
+    folderPath: null,
+    webViewLink: `https://drive.google.com/file/d/d${id}/view`,
+  });
+  const plan = (telegram: TgRow[], drive: DriveRow[]) =>
+    planLibrary({ username: "X", telegram, drive });
+  const drives = (p: ReturnType<typeof plan>, key: string) =>
+    p.resources.find((r) => r.key === key)?.sources.filter((s) => s.type === "google_drive") ?? [];
+
+  it("ignores extension, copy marks and Arabic spelling variants", () => {
+    const p = plan(
+      [
+        row(1, { fileName: "Lecture_1.pdf" }),
+        row(2, { fileName: "محاضرة الغدة الدرقية.pdf" }),
+        row(3, { fileName: "Cardio.pdf" }),
+      ],
+      [dr(1, "Lecture 1 (1).PDF"), dr(2, "محاضره الغده الدرقيه"), dr(3, "Cardio - Copy.pdf")],
+    );
+    for (const id of [1, 2, 3]) expect(drives(p, `tg:1:${id}`)).toHaveLength(1);
+    expect(p.resources.some((r) => r.key.startsWith("drive:"))).toBe(false);
+  });
+
+  it("matches every file of an album, not only the first", () => {
+    const first = row(10, {
+      fileName: "a.pdf",
+      groupedId: "g",
+      text: "Anatomy notes",
+    });
+    const second = row(11, { fileName: "b.pdf", groupedId: "g" });
+    const merged = mergeAlbums([first, second]);
+    const p = plan(merged, [dr(1, "a.pdf"), dr(2, "b.pdf")]);
+    expect(drives(p, "tg:1:10")).toHaveLength(2);
+    expect(p.resources.some((r) => r.key.startsWith("drive:"))).toBe(false);
+  });
+
+  it("uses the caption title when the Telegram file has no useful name", () => {
+    const p = plan(
+      [row(5, { fileName: "audio_2026.mp3", text: "Renal Physiology Lecture 3\n#renal" })],
+      [dr(1, "Renal Physiology Lecture 3.mp3")],
+    );
+    expect(drives(p, "tg:1:5")).toHaveLength(1);
+  });
+
+  it("never guesses between two equally good candidates", () => {
+    const p = plan(
+      [row(1, { fileName: "x.pdf" }), row(2, { fileName: "x.pdf" })],
+      [dr(1, "x.pdf")],
+    );
+    expect(drives(p, "tg:1:1")).toHaveLength(0);
+    expect(drives(p, "tg:1:2")).toHaveLength(0);
+    expect(p.resources.find((r) => r.key.startsWith("drive:"))?.tags).toContain(
+      "possible-duplicate",
+    );
+  });
+
+  it("uses the size to choose between duplicates", () => {
+    const p = plan(
+      [
+        row(1, { fileName: "x.pdf", fileSizeBytes: 100 }),
+        row(2, { fileName: "x.pdf", fileSizeBytes: 200 }),
+      ],
+      [dr(1, "x.pdf", 200)],
+    );
+    expect(drives(p, "tg:1:2")).toHaveLength(1);
+    expect(drives(p, "tg:1:1")).toHaveLength(0);
   });
 });

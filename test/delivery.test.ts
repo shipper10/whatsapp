@@ -372,6 +372,21 @@ describe("helpers", () => {
     expect(existsSync(join(root, "dl-new"))).toBe(true);
     expect(existsSync(join(root, "keep"))).toBe(true);
   });
+  it("the too-large message carries the channel's whole caption, not only its first line", () => {
+    const d = {
+      ...detail([tg]),
+      displayName: "Renal lecture",
+      caption: "Renal lecture\nDr. Ali — 2026\nPages 1-40",
+    };
+    const text = formatLinksMessage(d, "too_large");
+    expect(text).toContain("*Renal lecture*");
+    expect(text).toContain("Dr. Ali — 2026\nPages 1-40");
+    expect(text.match(/Renal lecture/g)).toHaveLength(1);
+    const other = { ...d, displayName: "file name", caption: "Some description\nmore" };
+    expect(formatLinksMessage(other, "too_large")).toContain("Some description\nmore");
+    expect(formatLinksMessage(d, "sent")).not.toContain("Dr. Ali");
+  });
+
   it("formatLinksMessage omits missing links and dedupes identical urls", () => {
     const text = formatLinksMessage(detail([tg, { ...tg, preferred: false }]), "not_attempted");
     expect(text.match(/t\.me/g)).toHaveLength(1);

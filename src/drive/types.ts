@@ -26,6 +26,8 @@ export interface DriveListEntry {
   size?: string | null;
   modifiedTime?: string | null;
   webViewLink?: string | null;
+  /** Set on a Drive shortcut: what it points to. */
+  shortcutTo?: { id: string; mimeType: string } | null;
 }
 
 /** Port over the Drive API so sync logic is testable offline. */

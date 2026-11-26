@@ -36,7 +36,14 @@ export function formatLinksMessage(
 ): string {
   const links = visibleLinks(d, flags);
   const withLinks = links.length > 0;
+  // The channel's whole text for the file, not just its first line (it is the file's description).
+  const caption = attachment === "sent" ? "" : (d.caption ?? "").trim();
+  const [first = "", ...others] = caption.split("\n");
+  const same =
+    first.replace(/[*_]/g, "").trim().toLowerCase() === d.displayName.trim().toLowerCase();
+  const rest = same ? others.join("\n").trim() : caption;
   const lines = [`*${d.displayName}*`];
+  if (rest) lines.push(rest);
   if (attachment === "sent") lines.push("📎 File sent.");
   else if (attachment === "too_large")
     lines.push(`📎 The file is too large to send here.${withLinks ? " Open it here:" : ""}`);

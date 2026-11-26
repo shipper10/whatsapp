@@ -24,6 +24,8 @@ export interface TgRow {
   returnIndexId: number | null;
   /** Album id shared by the messages of one Telegram album. */
   groupedId?: string | null;
+  /** On a merged album: the files of every member, so each can be matched with its Drive copy. */
+  albumFiles?: { fileName: string | null; fileSizeBytes: number | null }[];
 }
 
 export interface DriveRow {
@@ -173,6 +175,23 @@ function readIndexRefs(row: TgRow, internalId: (url: string) => number | null): 
     }
   }
   return refs;
+}
+
+/** A name reduced to what makes it "the same file": no extension, copy marks or Arabic spelling variants. */
+export function looseKey(name: string): string {
+  let s = name
+    .replace(/\.[A-Za-z0-9]{1,5}$/, "")
+    .replace(/\s*\(\d{1,2}\)\s*$/, "")
+    .replace(/^\s*(copy of|نسخة من)\s+/i, "")
+    .replace(/[\s_-]*(copy|نسخة)\s*\d*\s*$/i, "");
+  s = normalizeText(s)
+    .replace(/[\u064B-\u0652\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/ؤ/g, "و")
+    .replace(/ئ/g, "ي");
+  return s.replace(/\s+/g, " ").trim();
 }
 
 const baseName = (fileName: string) => fileName.replace(/\.[A-Za-z0-9]{1,5}$/, "");
@@ -350,105 +369,158 @@ export function planLibrary(input: PlanInput): LibraryPlan {
     tgResources.push({ res, row });
   }
 
-  // 4. Drive files: merge into a Telegram resource only on an unambiguous 1:1 name(+size) match
-  const tgByName = new Map<string, { res: PlanResource; row: TgRow }[]>();
-  for (const t of tgResources) {
-    if (!t.row.fileName) continue;
-    const k = normalizeText(t.row.fileName);
-    tgByName.set(k, [...(tgByName.get(k) ?? []), t]);
+  // 4. Drive files -> Telegram resources. Passes run from the surest evidence to the loosest, and a pair
+  // is made only when it is 1:1 on both sides within a pass, so a wrong link is never preferred to none.
+  interface TgFile {
+    res: PlanResource;
+    row: TgRow;
+    name: string;
+    size: number | null;
+    /** Caption title, used when the file has no name worth matching. */
+    title: boolean;
   }
-  const driveByName = new Map<string, DriveRow[]>();
-  for (const d of input.drive)
-    driveByName.set(normalizeText(d.name), [...(driveByName.get(normalizeText(d.name)) ?? []), d]);
-
-  const claimed = new Set<number>();
-  const leftovers: {
-    d: DriveRow;
-    candidates: { res: PlanResource; row: TgRow }[];
-    sameDrive: DriveRow[];
-    driveSource: PlanResourceSource;
-  }[] = [];
-  const tgByDbId = new Map(tgResources.map((t) => [t.row.dbId, t]));
-  for (const d of input.drive) {
-    const k = normalizeText(d.name);
-    const chosen = tgByDbId.get(input.matches?.get(d.dbId) ?? -1);
-    if (chosen) {
-      claimed.add(chosen.row.dbId);
-      chosen.res.sources.push({
-        type: "google_drive",
-        recordId: d.dbId,
-        url: d.webViewLink,
-        preferred: false,
-      });
-      chosen.res.searchText = normalizeText(`${chosen.res.searchText} ${d.folderPath ?? ""}`);
-      continue;
+  const tgFiles: TgFile[] = [];
+  for (const t of tgResources) {
+    const album = t.row.albumFiles;
+    if (album && album.length > 1) {
+      for (const f of album)
+        if (f.fileName)
+          tgFiles.push({ ...t, name: f.fileName, size: f.fileSizeBytes, title: false });
+    } else if (t.row.fileName) {
+      tgFiles.push({ ...t, name: t.row.fileName, size: t.row.fileSizeBytes, title: false });
     }
-    const tgC = tgByName.get(k) ?? [];
-    const sameDrive = driveByName.get(k) ?? [];
-    const sizeOk = (t: { row: TgRow }) =>
-      d.sizeBytes === null || t.row.fileSizeBytes === null || d.sizeBytes === t.row.fileSizeBytes;
-    const candidates = tgC.filter(sizeOk);
-    const driveSource: PlanResourceSource = {
+    const title = firstCaptionLine(t.row.text);
+    if (title && !(album && album.length > 1))
+      tgFiles.push({ ...t, name: title, size: t.row.fileSizeBytes, title: true });
+  }
+
+  const attach = (f: TgFile, d: DriveRow) => {
+    f.res.sources.push({
       type: "google_drive",
       recordId: d.dbId,
       url: d.webViewLink,
       preferred: false,
-    };
+    });
+    f.res.searchText = normalizeText(`${f.res.searchText} ${d.name} ${d.folderPath ?? ""}`);
+  };
+  const doneTg = new Set<TgFile>();
+  const doneDrive = new Set<number>();
+  const tgBusy = (f: TgFile) =>
+    doneTg.has(f) || (f.title && tgFiles.some((o) => o.res === f.res && !o.title && doneTg.has(o)));
 
-    if (
-      candidates.length === 1 &&
-      sameDrive.length === 1 &&
-      candidates[0] &&
-      !claimed.has(candidates[0].row.dbId)
-    ) {
-      claimed.add(candidates[0].row.dbId);
-      candidates[0].res.sources.push(driveSource);
-      candidates[0].res.searchText = normalizeText(
-        `${candidates[0].res.searchText} ${d.folderPath ?? ""}`,
-      );
-      continue;
-    }
-
-    leftovers.push({ d, candidates, sameDrive, driveSource });
+  // 4.0 admin decisions always win
+  const tgByDbId = new Map(tgResources.map((t) => [t.row.dbId, t]));
+  for (const d of input.drive) {
+    const chosen = tgByDbId.get(input.matches?.get(d.dbId) ?? -1);
+    if (!chosen) continue;
+    attach({ ...chosen, name: d.name, size: null, title: false }, d);
+    doneDrive.add(d.dbId);
   }
 
-  // 4b. Same file under a different name: identical size and extension, unique on both sides.
+  const pass = (
+    tgKey: (f: TgFile) => string | null,
+    driveKey: (d: DriveRow) => string | null,
+    useTitles = false,
+  ) => {
+    const left = input.drive.filter((d) => !doneDrive.has(d.dbId));
+    const tgGroups = new Map<string, TgFile[]>();
+    for (const f of tgFiles) {
+      if (f.title !== useTitles || tgBusy(f)) continue;
+      const k = tgKey(f);
+      if (k) tgGroups.set(k, [...(tgGroups.get(k) ?? []), f]);
+    }
+    const driveGroups = new Map<string, DriveRow[]>();
+    for (const d of left) {
+      const k = driveKey(d);
+      if (k) driveGroups.set(k, [...(driveGroups.get(k) ?? []), d]);
+    }
+    for (const [k, ds] of driveGroups) {
+      const ts = tgGroups.get(k);
+      const d = ds[0];
+      const f = ts?.[0];
+      if (ds.length !== 1 || ts?.length !== 1 || !d || !f) continue;
+      attach(f, d);
+      doneTg.add(f);
+      doneDrive.add(d.dbId);
+    }
+  };
+  const sized = (n: string, size: number | null) =>
+    size && size > 0 ? `${normalizeText(n)}|${size}` : null;
+  pass(
+    (f) => sized(f.name, f.size),
+    (d) => sized(d.name, d.sizeBytes),
+  ); // same name and same size
+  pass(
+    (f) => normalizeText(f.name),
+    (d) => normalizeText(d.name),
+  ); // same name
+  pass(
+    (f) => (f.size ? `${looseKey(f.name)}|${f.size}` : null),
+    (d) => (d.sizeBytes ? `${looseKey(d.name)}|${d.sizeBytes}` : null),
+  ); // same name apart from extension, copy marks, Arabic spelling variants; same size
+  pass(
+    (f) => looseKey(f.name),
+    (d) => looseKey(d.name),
+  );
   const ext = (n: string) => /\.([a-z0-9]{1,6})$/i.exec(n)?.[1]?.toLowerCase() ?? "";
   const sizeKey = (size: number | null, name: string) =>
     size && size > 0 ? `${size}:${ext(name)}` : null;
-  const tgBySize = new Map<string, { res: PlanResource; row: TgRow }[]>();
-  for (const t of tgResources) {
-    const k = sizeKey(t.row.fileSizeBytes, t.row.fileName ?? "");
-    if (k && !claimed.has(t.row.dbId)) tgBySize.set(k, [...(tgBySize.get(k) ?? []), t]);
-  }
-  const driveBySize = new Map<string, number>();
-  for (const l of leftovers) {
-    const k = sizeKey(l.d.sizeBytes, l.d.name);
-    if (k) driveBySize.set(k, (driveBySize.get(k) ?? 0) + 1);
-  }
+  pass(
+    (f) => sizeKey(f.size, f.name),
+    (d) => sizeKey(d.sizeBytes, d.name),
+  ); // same bytes under another name
+  pass(
+    (f) => looseKey(f.name),
+    (d) => looseKey(d.name),
+    true,
+  ); // the caption title is the file's name on Drive
+
+  // Drive files with no 1:1 match but a very similar Telegram name are sent to review, not silently ignored.
+  const words = (n: string) =>
+    new Set(
+      looseKey(n)
+        .split(" ")
+        .filter((w) => w.length >= 2),
+    );
+  const byWord = new Map<string, TgFile[]>();
+  for (const f of tgFiles)
+    if (!f.title) for (const w of words(f.name)) byWord.set(w, [...(byWord.get(w) ?? []), f]);
+  const hasNear = (name: string) => {
+    const mine = words(name);
+    if (mine.size < 2) return false;
+    const hits = new Map<TgFile, number>();
+    for (const w of mine) for (const f of byWord.get(w) ?? []) hits.set(f, (hits.get(f) ?? 0) + 1);
+    for (const [f, n] of hits) {
+      const union = mine.size + words(f.name).size - n;
+      if (union > 0 && n / union >= 0.6) return true;
+    }
+    return false;
+  };
+
+  const leftovers = input.drive
+    .filter((d) => !doneDrive.has(d.dbId))
+    .map((d) => {
+      const k = looseKey(d.name);
+      return {
+        d,
+        driveSource: {
+          type: "google_drive",
+          recordId: d.dbId,
+          url: d.webViewLink,
+          preferred: false,
+        } as PlanResourceSource,
+        candidates: tgFiles.filter((f) => !f.title && looseKey(f.name) === k),
+        sameDrive: input.drive.filter((o) => looseKey(o.name) === k),
+      };
+    });
 
   for (const { d, candidates, sameDrive, driveSource } of leftovers) {
-    const k = sizeKey(d.sizeBytes, d.name);
-    const match = k ? (tgBySize.get(k) ?? []) : [];
-    if (
-      k &&
-      match.length === 1 &&
-      driveBySize.get(k) === 1 &&
-      match[0] &&
-      !claimed.has(match[0].row.dbId)
-    ) {
-      claimed.add(match[0].row.dbId);
-      match[0].res.sources.push(driveSource);
-      match[0].res.searchText = normalizeText(`${match[0].res.searchText} ${d.folderPath ?? ""}`);
-      continue;
-    }
-
     // standalone Drive resource
     const folderLeaf = d.folderPath?.split("/").pop() ?? "";
     const named = (nodesByName.get(normalizeText(folderLeaf)) ?? []).filter(
       (n) => n.type === "subject" || n.type === "topic",
     );
-    const ambiguous = candidates.length > 0 || sameDrive.length > 1;
+    const ambiguous = candidates.length > 0 || sameDrive.length > 1 || hasNear(d.name);
     const node = named.length === 1 ? named[0] : undefined;
     const displayName = baseName(d.name);
     resources.push({

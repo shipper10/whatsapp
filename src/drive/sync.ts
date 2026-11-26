@@ -43,7 +43,11 @@ export async function scanSource(
         opts.maxRetries ?? 3,
         sleep,
       );
-      for (const c of children) {
+      for (const raw of children) {
+        // A shortcut stands for its target: a shortcut to a folder is walked, one to a file is that file.
+        const c = raw.shortcutTo
+          ? { ...raw, id: raw.shortcutTo.id, mimeType: raw.shortcutTo.mimeType, webViewLink: null }
+          : raw;
         if (c.mimeType === FOLDER) {
           if (source.recursiveScan && !seenFolders.has(c.id)) {
             seenFolders.add(c.id);

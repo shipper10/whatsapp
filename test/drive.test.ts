@@ -164,3 +164,31 @@ describe("syncDrive", () => {
     expect(store.files.get("1:a")?.status).toBe("active");
   });
 });
+
+describe("Drive shortcuts", () => {
+  it("walks a shortcut to a folder and lists a shortcut to a file as that file", async () => {
+    const drive = new FakeDrive({
+      root: [
+        {
+          id: "sc1",
+          name: "Shared lectures",
+          mimeType: "application/vnd.google-apps.shortcut",
+          shortcutTo: { id: "real-folder", mimeType: F },
+        },
+        {
+          id: "sc2",
+          name: "Cardio.pdf",
+          mimeType: "application/vnd.google-apps.shortcut",
+          shortcutTo: { id: "real-file", mimeType: "application/pdf" },
+        },
+      ],
+      "real-folder": [{ id: "f1", name: "Renal.pdf", mimeType: "application/pdf" }],
+    });
+    const files = await scanSource(drive, src(1, "root"), noSleep);
+    expect(files.map((f) => [f.driveFileId, f.name, f.folderPath]).sort()).toEqual([
+      ["f1", "Renal.pdf", "Shared lectures"],
+      ["real-file", "Cardio.pdf", ""],
+    ]);
+    expect(files.find((f) => f.driveFileId === "real-file")?.webViewLink).toContain("real-file");
+  });
+});

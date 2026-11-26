@@ -23,7 +23,11 @@ export function mergeAlbums(rows: TgRow[]): TgRow[] {
     const text = members.find((m) => m.text.trim())?.text ?? first.text;
     const hashtags = [...new Set(members.flatMap((m) => m.hashtags))];
     const entities = (members.find((m) => m.text.trim()) ?? first).entities;
-    merged.set(first.dbId, { ...first, text, hashtags, entities });
+    const albumFiles = members.map((m) => ({
+      fileName: m.fileName,
+      fileSizeBytes: m.fileSizeBytes,
+    }));
+    merged.set(first.dbId, { ...first, text, hashtags, entities, albumFiles });
     for (const m of rest) dropped.add(m.dbId);
   }
   return rows.filter((r) => !dropped.has(r.dbId)).map((r) => merged.get(r.dbId) ?? r);
