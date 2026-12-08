@@ -102,6 +102,9 @@ describe("lite-mode link admin", () => {
     const url = await startLink({ state: "qr", qr: "2@abc,def,ghi" });
     expect((await fetch(`${url}/admin/link`)).status).toBe(401);
     expect((await fetch(`${url}/admin/link?token=wrong`)).status).toBe(401);
+    const pairPage = await (await fetch(`${url}/admin/link?token=${"t".repeat(20)}&pair=1`)).text();
+    expect(pairPage).toContain("Get pairing code");
+    expect(pairPage).not.toContain("http-equiv");
     const ok = await fetch(`${url}/admin/link?token=${"t".repeat(20)}`);
     expect(ok.status).toBe(200);
     expect(await ok.text()).toContain("<svg");

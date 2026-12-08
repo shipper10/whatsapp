@@ -68,15 +68,22 @@ export function tokenMatches(given: string | null | undefined, expected: string)
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
-async function linkPage(link: LinkAdmin, token: string): Promise<string> {
+async function linkPage(link: LinkAdmin, token: string, pair = false): Promise<string> {
   const st = link.status();
+  const t = encodeURIComponent(token);
   let body: string;
   if (st.state === "open") body = `<p>✅ Linked${st.me ? `: ${esc(st.me)}` : ""}</p>`;
+  else if (pair)
+    body = `<p>State: ${esc(st.state)}</p><p>This page does not refresh by itself, so you can type the number.</p>`;
   else if (st.state === "qr" && st.qr) {
     const svg = await QRCode.toString(st.qr, { type: "svg", margin: 1, width: 280 });
     body = `${svg}<p>WhatsApp → Linked devices → Link a device → scan.</p>`;
   } else body = `<p>State: ${esc(st.state)}. Refreshing…</p>`;
-  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="8"><title>Link WhatsApp</title><body style="font-family:sans-serif;text-align:center;padding:2rem">${body}<hr><form method="get" action="/admin/link/pair"><input type="hidden" name="token" value="${esc(token)}"><input name="phone" placeholder="Phone with country code, digits only" size="30"><button>Get pairing code</button></form></body>`;
+  const refresh = pair ? "" : '<meta http-equiv="refresh" content="8">';
+  const form = pair
+    ? `<form method="get" action="/admin/link/pair"><input type="hidden" name="token" value="${esc(token)}"><input name="phone" placeholder="Phone with country code, digits only" size="30" inputmode="numeric" autofocus><button>Get pairing code</button></form><p><a href="/admin/link?token=${t}&pair=1">check status</a> • <a href="/admin/link?token=${t}">back to QR</a></p>`
+    : `<p><a href="/admin/link?token=${t}&pair=1">Link with a phone number instead</a></p>`;
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">${refresh}<title>Link WhatsApp</title><body style="font-family:sans-serif;text-align:center;padding:2rem">${body}<hr>${form}</body>`;
 }
 
 export function createAppServer(deps: ServerDeps): Server {
@@ -107,7 +114,7 @@ export function createAppServer(deps: ServerDeps): Server {
             return html(
               res,
               200,
-              `<body style="font-family:sans-serif;text-align:center;padding:2rem"><h1 dir="ltr">${esc(code)}</h1><p>WhatsApp → Linked devices → Link with phone number instead.</p>`,
+              `<body style="font-family:sans-serif;text-align:center;padding:2rem"><h1 dir="ltr">${esc(code)}</h1><p>WhatsApp → Linked devices → Link with phone number instead.</p><p><a href="/admin/link?token=${encodeURIComponent(token ?? "")}&pair=1">back</a></p>`,
             );
           } catch (e) {
             return html(res, 409, esc(e instanceof Error ? e.message : String(e)));
@@ -115,7 +122,11 @@ export function createAppServer(deps: ServerDeps): Server {
         }
         if (url.pathname === "/admin/link/status")
           return send(res, 200, JSON.stringify({ state: deps.link.status().state }));
-        return html(res, 200, await linkPage(deps.link, token ?? ""));
+        return html(
+          res,
+          200,
+          await linkPage(deps.link, token ?? "", url.searchParams.get("pair") === "1"),
+        );
       }
       if (deps.webhook && req.method === "POST" && req.url === "/webhooks/openwa") {
         const wh = deps.webhook;
