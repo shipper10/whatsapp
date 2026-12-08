@@ -305,6 +305,9 @@ describe("BaileysProvider", () => {
     await tick();
     expect(sockets.length).toBe(1);
     expect(p.status().state).toBe("replaced");
+    await p.reconnect();
+    expect(sockets.length).toBe(2);
+    expect(p.status().state).toBe("starting");
     await p.stop();
   });
 });

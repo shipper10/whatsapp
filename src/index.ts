@@ -316,6 +316,7 @@ const server = createAppServer({
           token: env.ADMIN_HTTP_TOKEN,
           status: () => baileys.status(),
           pairingCode: (phone) => baileys.requestPairingCode(phone),
+          reconnect: () => baileys.reconnect(),
         }
       : undefined,
   panel: env.ADMIN_HTTP_TOKEN

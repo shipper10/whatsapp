@@ -161,6 +161,16 @@ export class BaileysProvider implements WhatsAppProvider {
     await this.connect();
   }
 
+  /** Manual retry after "replaced" (another client held the login) or a stuck reconnect loop. */
+  async reconnect(): Promise<void> {
+    if (this.stopped || this.status_.state === "open") return;
+    if (this.timer) clearTimeout(this.timer);
+    this.sock?.end(undefined);
+    this.sock = null;
+    this.attempt = 0;
+    await this.connect();
+  }
+
   async stop(): Promise<void> {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);

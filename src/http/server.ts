@@ -16,6 +16,8 @@ export interface LinkAdmin {
   token: string;
   status: () => { state: string; qr?: string; me?: string };
   pairingCode: (phone: string) => Promise<string>;
+  /** Start a fresh connection attempt (e.g. after another client replaced the session). */
+  reconnect?: () => Promise<void>;
 }
 
 export interface ServerDeps {
@@ -79,6 +81,15 @@ async function linkPage(link: LinkAdmin, token: string, pair = false): Promise<s
     const svg = await QRCode.toString(st.qr, { type: "svg", margin: 1, width: 280 });
     body = `${svg}<p>WhatsApp → Linked devices → Link a device → scan.</p>`;
   } else body = `<p>State: ${esc(st.state)}. Refreshing…</p>`;
+  const retry =
+    link.reconnect && st.state !== "open" && st.state !== "qr"
+      ? `<p><a href="/admin/link/reconnect?token=${t}">🔄 Reconnect now</a></p>${
+          st.state === "replaced"
+            ? "<p>State “replaced” means another copy of the bot (an old deploy, or the old database) is using this same WhatsApp login. Stop the other copy, then reconnect.</p>"
+            : ""
+        }`
+      : "";
+  body += retry;
   const refresh = pair ? "" : '<meta http-equiv="refresh" content="8">';
   const form = pair
     ? `<form method="get" action="/admin/link/pair"><input type="hidden" name="token" value="${esc(token)}"><input name="phone" placeholder="Phone with country code, digits only" size="30" inputmode="numeric" autofocus><button>Get pairing code</button></form><p><a href="/admin/link?token=${t}&pair=1">check status</a> • <a href="/admin/link?token=${t}">back to QR</a></p>`
@@ -119,6 +130,14 @@ export function createAppServer(deps: ServerDeps): Server {
           } catch (e) {
             return html(res, 409, esc(e instanceof Error ? e.message : String(e)));
           }
+        }
+        if (url.pathname === "/admin/link/reconnect" && deps.link.reconnect) {
+          await deps.link.reconnect().catch(() => undefined);
+          return html(
+            res,
+            200,
+            `<meta http-equiv="refresh" content="3;url=/admin/link?token=${encodeURIComponent(token ?? "")}"><body style="font-family:sans-serif;text-align:center;padding:2rem">Reconnecting…</body>`,
+          );
         }
         if (url.pathname === "/admin/link/status")
           return send(res, 200, JSON.stringify({ state: deps.link.status().state }));
