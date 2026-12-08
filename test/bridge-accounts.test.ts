@@ -413,7 +413,13 @@ describe("Accounts pages", () => {
     const page = await get(ui, `/accounts/${waId}`);
     expect(page.body).toContain("<svg"); // the QR
     expect(page.body).toContain('http-equiv="refresh"');
+    const pairPage = (
+      await ui({ method: "GET" } as never, `/accounts/${waId}`, new URL("http://x/?pair=1"))
+    ).body;
+    expect(pairPage).toContain("Get pairing code");
+    expect(pairPage).not.toContain('http-equiv="refresh"');
     const pair = await post(ui, `/accounts/${waId}/pair`, "phone=249111");
+    expect(pair.body).not.toContain('http-equiv="refresh"');
     expect(pair.body).toContain("CODE-249111");
 
     const t = await post(ui, "/accounts/add-telegram", "label=Study");

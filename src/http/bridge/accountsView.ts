@@ -61,6 +61,7 @@ export function accountView(
   qrSvg: string | undefined,
   rulesUsing: number,
   flash?: Flash,
+  pair = false,
 ) {
   const { row } = v;
   const wa = row.platform === "whatsapp";
@@ -73,6 +74,12 @@ export function accountView(
   } else if (v.state === "error") {
     login = `<p class="bad">${esc(v.error ?? "Something went wrong.")}</p>`;
     if (!wa) login += tgPhoneForm(row.id);
+  } else if (wa && pair) {
+    // No auto-refresh here: it would interrupt typing the phone number.
+    login = `${v.detail ? `<p class="warn">${esc(v.detail)}</p>` : ""}
+<form method="post" action="${HERE}/accounts/${row.id}/pair"><p><input name="phone" placeholder="Phone number with country code, digits only" inputmode="numeric" autofocus></p><p><button>Get pairing code</button></p></form>
+<p class="muted">Then on the phone: Linked devices → Link a device → Link with phone number instead → type the code. This page does not refresh by itself.</p>
+<p><a href="${HERE}/accounts/${row.id}">‹ back to QR code</a> • <a href="${HERE}/accounts/${row.id}?pair=1">check status</a></p>`;
   } else if (wa) {
     refresh = 6;
     login = `${v.detail ? `<p class="warn">${esc(v.detail)}</p>` : ""}${
@@ -80,9 +87,7 @@ export function accountView(
         ? `<div style="max-width:280px;background:#fff;padding:.5rem;border-radius:8px">${qrSvg}</div><p>On the phone: WhatsApp → Linked devices → Link a device → scan this code. The page refreshes by itself.</p>`
         : "<p>Preparing the QR code… the page refreshes by itself.</p>"
     }
-<details class="card"><summary>Or link with a phone number instead</summary>
-<form method="post" action="${HERE}/accounts/${row.id}/pair"><p><input name="phone" placeholder="Phone number with country code, digits only" inputmode="numeric"></p><p><button>Get pairing code</button></p></form>
-<p class="muted">Then on the phone: Linked devices → Link a device → Link with phone number instead → type the code.</p></details>`;
+<p><a class="btn ghost sm" href="${HERE}/accounts/${row.id}?pair=1">Link with a phone number instead</a></p>`;
   } else {
     const step = v.tgStep ?? "phone";
     if (step === "phone") login = tgPhoneForm(row.id);

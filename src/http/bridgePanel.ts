@@ -166,8 +166,7 @@ export function createBridgeUi(deps: BridgeUiDeps): BridgeUi {
     const qr = v.qr
       ? String(await QRCode.toString(v.qr, { type: "svg", margin: 1, width: 280 }))
       : undefined;
-    void q;
-    return { body: accountView(v, qr, using, flash) };
+    return { body: accountView(v, qr, using, flash, q.get("pair") === "1") };
   };
 
   const accountAction = async (sub: string, req: HttpReq): Promise<BridgeUiResult | undefined> => {
@@ -196,7 +195,11 @@ export function createBridgeUi(deps: BridgeUiDeps): BridgeUi {
     if (!row) return NOT_FOUND;
     const back = `${here}/accounts/${id}`;
     const again = async (text: string, err = false): Promise<BridgeUiResult> => ({
-      ...(await accountsPage(`/accounts/${id}`, new URLSearchParams(), { text, err })),
+      ...(await accountsPage(
+        `/accounts/${id}`,
+        m[2] === "pair" ? new URLSearchParams({ pair: "1" }) : new URLSearchParams(),
+        { text, err },
+      )),
       code: err ? 400 : 200,
     });
     try {

@@ -171,9 +171,17 @@ export class BaileysProvider implements WhatsAppProvider {
 
   /** Alternative to QR for linking from a phone you do not hold: WhatsApp > Linked devices > link with phone number. */
   async requestPairingCode(phoneDigits: string): Promise<string> {
-    if (!this.sock) throw new Error("socket not ready");
-    if (this.status_.state === "open") throw new Error("already linked");
-    return this.sock.requestPairingCode(phoneDigits.replace(/\D/g, ""));
+    const digits = phoneDigits.replace(/\D/g, "");
+    if (digits.length < 7) throw new Error("Enter the phone number with its country code.");
+    // The socket needs a moment after (re)start before WhatsApp accepts a pairing request.
+    for (let i = 0; i < 40; i++) {
+      if (this.status_.state === "open") throw new Error("already linked");
+      if (this.sock && this.status_.state === "qr") break;
+      await this.sleep(500);
+    }
+    if (!this.sock || this.status_.state !== "qr")
+      throw new Error("WhatsApp is not ready yet — wait a few seconds and try again.");
+    return this.sock.requestPairingCode(digits);
   }
 
   private async connect(): Promise<void> {

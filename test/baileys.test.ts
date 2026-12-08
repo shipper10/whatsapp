@@ -202,6 +202,18 @@ describe("BaileysProvider", () => {
     await p.stop();
   });
 
+  it("waits for the socket to reach the QR stage before asking for a pairing code", async () => {
+    const { p, sockets } = await setup("pair1");
+    const pending = p.requestPairingCode("+249 912 345 678");
+    sockets[0]?.emit("connection.update", { qr: "QR" });
+    expect(await pending).toBe("code-249912345678");
+  });
+
+  it("gives a readable error when the socket never becomes ready", async () => {
+    const { p } = await setup("pair2");
+    await expect(p.requestPairingCode("249912345678")).rejects.toThrow(/not ready yet/);
+  });
+
   it("spaces sends by the minimum gap and reports failures instead of throwing", async () => {
     const { p, sockets, sleeps } = await setup("p2");
     const s = sockets[0] as FakeSocket;
